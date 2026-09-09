@@ -69,6 +69,18 @@ Four steps in sequence:
    that's the Mac; the design generalizes to multiple nodes.
 4. **Egress** — format the result for the channel it came in on (e.g. trim for SMS).
 
+**Split across two hosts — built.** Those steps now run as two processes.
+`edge.py` does auth and egress and owns the confirmation gate, the request
+history and the dashboard; `macnode.py` does intent and execution. They speak
+HTTP over the tailnet with a token of their own (`MAC_TOKEN`, distinct from the
+client-facing `AGENT_TOKEN`), so the edge can live on an always-on host while
+every capability stays on the Mac. One machine running both is the same code
+path with different configuration (`AGENT_ROLE=all`) — the edge still reaches
+the node over real HTTP on loopback, so development exercises the deployed path.
+The trade-off is that the gate sits on the edge while the node executes on
+trust: a compromised edge could skip a confirmation, which is bounded by a
+Tailscale ACL scoping the edge to the node's port and nothing else.
+
 ### State store
 - **Registry** — which nodes are online and what each can do.
 - **Sessions** — short-term context so follow-ups ("actually, avoid highways") work.
@@ -175,6 +187,8 @@ CloudKit** is a possible future async bus if cross-device state sync is wanted.
 | Confirmation flow for sensitive actions | Built |
 | Multi-step plans + `{{stepN}}` chaining | Built |
 | Request history + dashboard | Built |
+| Edge/node split (`edge.py` + `macnode.py`) | Built |
+| Edge on an always-on VPS (systemd unit, Linux tailnet binding) | Built |
 | SMS gateway (offline channel) | **Next** |
 | iPhone-side execution | Later |
 
@@ -188,14 +202,16 @@ CloudKit** is a possible future async bus if cross-device state sync is wanted.
   hosted open-weight APIs as swap-in alternatives. Rationale: the task is a narrow
   tool-pick, so a small local model suffices, and keeping it local means privacy
   and no per-request cost. (Trade-off: a local model only runs while the Mac is
-  awake — see the kernel-location open decision.)
+  awake — see the kernel-location decision below.)
+- **Kernel location: split, not moved.** The front door runs on an always-on host
+  (a small VPS) and the executor stays on the Mac, rather than picking one home
+  for the whole kernel. Rationale: the phone must reach *something* regardless of
+  the Mac's state, but every capability and the local model are inherently
+  Mac-bound. Consequence: intent resolution shares the Mac's uptime, so when the
+  Mac is away the edge does not guess — it answers that nothing was run, which is
+  the only safe reply over a channel with no other feedback.
 
 ## Open decisions
-- **Kernel location.** Currently Mac-hosted (simplest), but unreachable while the
-  Mac sleeps. A thin always-on host (home Pi or small VPS) is more robust if the
-  phone must reach the system regardless of the Mac's state. This now also governs
-  the LLM: a local model shares the Mac's uptime, so an always-on kernel would
-  either run its own small model or call a hosted one.
 - **iPhone-execution path**, if/when needed: the quick route (Pushcut or the native
   notification-triggered Shortcut automation in the '27 OS cycle) vs. a custom
   App Intents companion app (more work, no third party, Siri for free).

@@ -30,6 +30,9 @@ the Mac is where things actually happen.
   network out of the request path.
 - `install_launchagent.sh` — installs the LaunchAgent that keeps the kernel
   running across reboots (needed for the iPhone/SMS channels to be reachable).
+  `AGENT_ROLE` picks what it installs: `all` (default) or just the `mac` node.
+- `install_systemd.sh` — the Linux counterpart: installs the edge (`AGENT_ROLE=edge`)
+  on a VPS as a systemd unit, with the tokens in a root-owned `/etc/coo/edge.env`.
 - `requirements.txt` — only `anthropic`, and only for natural-language mode.
 - `DESIGN.md` — architecture, decisions, diagrams.
 
@@ -42,7 +45,11 @@ export AGENT_PROVIDER=openai             # default; points at llama.cpp / Ollama
 # export AGENT_PROVIDER=anthropic        # to use Claude instead (needs the SDK + key)
 python3 kernel.py                        # listens on 127.0.0.1:8765
 ```
-See `README.md` for the full llama.cpp / Ollama / Claude configs.
+`AGENT_ROLE=all` (the default) runs both halves here. Split across two hosts, the
+Mac runs `AGENT_ROLE=mac` with `MAC_TOKEN` and `MAC_HOST=tailscale`, and the VPS
+runs `AGENT_ROLE=edge` with `AGENT_TOKEN`, `MAC_TOKEN` and `MAC_URL` pointing at
+the Mac's `100.x` address. See `README.md` for the full llama.cpp / Ollama /
+Claude configs and the VPS walkthrough.
 
 ## Testing
 This code targets macOS (`osascript` / `shortcuts` only exist there), but the
@@ -108,10 +115,11 @@ the whole plan is held for one confirmation code.
   confined to `resolver.py`.
 - Keep executors small and single-purpose; keep human-facing result strings short
   (they may be delivered over SMS one day, ~160 chars per segment).
-- Sensitive or destructive capabilities must gain a confirmation step before they
-  execute (see `DESIGN.md` → "Confirmation flow for sensitive actions"). The
-  `sensitive` flag is **designed but not yet implemented**; until it is,
-  `send_imessage` sends with no confirmation.
+- Sensitive or destructive capabilities must be marked `"sensitive": True` in the
+  registry, which holds the whole plan for a confirmation code before anything
+  runs (see `DESIGN.md` → "Confirmation flow for sensitive actions"). The edge
+  gates on the `sensitive` field the node annotates, and fails closed when it
+  can't tell — so a new capability that should be gated only needs the flag.
 
 ## Status
 - **Built:** kernel loop + Mac executor (11 capabilities) + pluggable intent
@@ -120,6 +128,7 @@ the whole plan is held for one confirmation code.
   `?format=text` replies, LaunchAgent autostart).
 - **Built:** confirmation flow (`sensitive` flag + `sessions.py`); request
   history + dashboard; multi-step plans with `{{stepN}}` chaining.
+- **Built:** the edge/node split, plus deployment for it — a role-aware
+  LaunchAgent for the Mac and a systemd unit for the edge on a VPS.
 - **Next:** SMS gateway (offline channel).
-- **Later:** confirmation flow (designed in DESIGN.md), SMS gateway (offline
-  channel), iPhone-side execution.
+- **Later:** iPhone-side execution.

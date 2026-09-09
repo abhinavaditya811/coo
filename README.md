@@ -2,24 +2,39 @@
 
 **Text your Mac home.** Say it once; Coo carries it home.
 
-A tiny kernel that runs on your Mac, takes a natural-language request, maps it to
-one **pre-defined capability**, runs the AppleScript/shell for it, and returns the
-result over HTTP. The LLM never writes code — it only picks a capability and fills
-its parameters, so there's no script-injection surface.
+A tiny kernel that takes a natural-language request, maps it to an ordered plan of
+**pre-defined capabilities**, runs the AppleScript/shell for each, and returns the
+result over HTTP. The LLM never writes code — it only picks capabilities and fills
+their parameters, so there's no script-injection surface.
+
+It runs as two halves:
 
 ```
-iPhone / curl / SMS webhook  ──HTTP──▶  kernel.py
-                                          ├─ auth (shared token)
-                                          ├─ resolve  (Claude → capability + params)
-                                          ├─ execute  (osascript / shell)
-                                          └─ JSON result
+iPhone / curl / SMS webhook ─HTTP─▶ edge.py           ─HTTP─▶ macnode.py
+                                    ├─ auth (AGENT_TOKEN)     ├─ auth (MAC_TOKEN)
+                                    ├─ confirmations          ├─ resolve (model → plan)
+                                    ├─ history + dashboard    └─ execute (osascript/shell)
+                                    └─ JSON or text reply
 ```
+
+Both halves run on the Mac by default. The edge can move to a VPS so that a
+request still gets an honest answer while the Mac is asleep — see
+[Moving the edge to a VPS](#moving-the-edge-to-a-vps).
 
 ## Files
+- `kernel.py` — entry point. `AGENT_ROLE` (`all` | `edge` | `mac`) picks which half
+  starts here; `all` is the default and runs both on one machine.
+- `edge.py` — the always-on front door: auth, confirmations, history, dashboard,
+  and the degraded reply when the Mac is unreachable. Owns no capabilities.
+- `macnode.py` — the Mac half: `/resolve` (a plan) and `/execute` (one step).
+- `macclient.py` — the edge's client for the node; owns reachability state.
 - `capabilities.py` — the registry: each capability + its injection-safe executor.
-- `resolver.py` — natural language → (capability, params) via Claude tool-calling,
-  with a no-LLM structured-command fallback.
-- `kernel.py` — the HTTP server (auth, resolve, execute, respond).
+- `resolver.py` — natural language → an ordered plan of (capability, params), with
+  a no-LLM structured-command fallback.
+- `plan.py`, `sessions.py`, `history.py`, `netutil.py` — plan execution, pending
+  confirmations, the request log, and shared transport helpers.
+- `install_launchagent.sh` / `install_systemd.sh` — keep it running, on the Mac
+  and on a Linux VPS respectively.
 
 ## Setup
 
@@ -187,8 +202,9 @@ AGENT_TOKEN=$AGENT_TOKEN ./install_launchagent.sh
 ```
 
 That installs a LaunchAgent (`~/Library/LaunchAgents/com.coo.kernel.plist`, mode
-600 since it holds your token) which starts at login, restarts on crash, and logs
-to `~/Library/Logs/coo-kernel.log`.
+600 since it holds your tokens) which starts at login, restarts on crash, and logs
+to `~/Library/Logs/coo-kernel.log`. It runs both halves on this Mac; set
+`AGENT_ROLE=mac` to run only the node, with the front door on a VPS.
 
 ### 3. Build the iPhone Shortcut
 In **Shortcuts** → **+** → add these actions in order:
@@ -224,9 +240,77 @@ show `{"ok": true}`. If it doesn't, the tailnet is the problem, not the kernel.
 The same endpoint is what the SMS gateway webhook will POST to when you add the
 offline channel.
 
+## Moving the edge to a VPS
+
+The Mac sleeps; a VPS doesn’t. Running `edge.py` on an always-on host means a
+request from your phone always lands somewhere that can answer it — either by
+reaching the Mac over the tailnet, or by saying plainly that the Mac is away and
+**nothing was run**. Over SMS that distinction is the whole point: you have no
+other way to tell whether the action happened.
+
+Nothing here faces the internet. Your phone reaches the VPS over the tailnet, and
+the VPS reaches the Mac over the tailnet.
+
+### What goes where
+| | edge (VPS) | node (Mac) |
+|---|---|---|
+| Role | `AGENT_ROLE=edge` | `AGENT_ROLE=mac` |
+| Holds | auth, confirmations, history, dashboard | the capabilities and the model |
+| Listens on | `AGENT_HOST`:`AGENT_PORT` (8765) | `MAC_HOST`:`MAC_PORT` (8766) |
+| Token it checks | `AGENT_TOKEN`, from your phone | `MAC_TOKEN`, from the edge |
+
+Two separate secrets on purpose: a compromised edge should not also hand over the
+credential to this Mac’s apps.
+
+### 1. Re-install the Mac as a node
+```bash
+export MAC_TOKEN=$(openssl rand -hex 32)    # keep it — the VPS needs the same value
+AGENT_ROLE=mac MAC_TOKEN=$MAC_TOKEN ./install_launchagent.sh
+```
+That drops the front door from the Mac’s LaunchAgent and binds the node to the
+tailnet only.
+
+### 2. Install the edge on the VPS
+Join the VPS to the same tailnet, clone the repo there, then:
+```bash
+export AGENT_TOKEN=...                        # the token your Shortcut already sends
+export MAC_TOKEN=...                          # the value from step 1
+export MAC_URL=http://100.101.102.103:8766    # the Mac’s `tailscale ip -4`
+sudo -E ./install_systemd.sh
+```
+Python 3 and Tailscale are the only requirements — the edge has no Python
+dependencies, since only the node ever talks to a model. The script installs a
+`coo-edge` systemd unit, keeps the tokens in a root-owned `0600 /etc/coo/edge.env`
+rather than in the world-readable unit file, and puts the history DB in
+`/var/lib/coo`.
+
+### 3. Point the phone at the VPS
+Change the Shortcut’s URL from the Mac’s `100.x` address to the VPS’s. Nothing
+else about it changes.
+
+### Checks
+```bash
+curl -s "http://<vps-tailnet-ip>:8765/health?token=$AGENT_TOKEN"
+# {"ok": true, "mac": {"reachable": true, "last_seen": 1757...}}
+```
+`"reachable": false` while the Mac is awake means the edge can’t get to port 8766
+— that’s the tailnet or `MAC_TOKEN`, not Coo. Then close the Mac’s lid and ask
+for something: you should get *“Your Mac isn’t reachable right now … Nothing was
+run.”* rather than a timeout.
+
+### The caveat worth knowing
+The confirmation gate lives on the edge while the node executes on trust, so a
+compromised VPS could skip a confirmation. The control is a Tailscale ACL that
+lets the edge reach **only** port 8766 on the Mac, and lets nothing else reach the
+node at all.
+
 ## Security notes
 - Binds to `127.0.0.1` by default. Only expose it via Tailscale, never a
-  port-forward to the public internet.
-- Always set `AGENT_TOKEN` before exposing it beyond localhost.
+  port-forward to the public internet. `AGENT_HOST=tailscale` (and `MAC_HOST`)
+  bind to the `100.x` address alone and fail closed if the tailnet is down.
+- Always set `AGENT_TOKEN` before exposing it beyond localhost, and a *separate*
+  `MAC_TOKEN` once the node is reachable from anywhere but its own loopback.
 - The LLM cannot execute arbitrary code — only the capabilities in the registry.
-- Consider requiring a confirmation step before adding destructive capabilities.
+- Sensitive capabilities are held for a confirmation code before they run. With
+  the edge on a VPS, scope it to the node’s port with a Tailscale ACL: that is
+  what keeps a compromised edge from running a plan unconfirmed.
