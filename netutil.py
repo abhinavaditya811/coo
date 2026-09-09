@@ -21,19 +21,33 @@ _TAILNET = ipaddress.ip_network("100.64.0.0/10")
 MAX_BODY_BYTES = 64 * 1024
 
 
+# How to list this machine's addresses. The Mac has `ifconfig`; a minimal Linux
+# VPS usually ships neither net-tools nor a reason to install it, so iproute2 is
+# tried too — and by absolute path as well, since /usr/sbin is missing from a
+# non-root PATH on some distributions. Both tools print "inet <addr>", so one
+# regex reads either.
+_IP_COMMANDS = (
+    ["ifconfig"],
+    ["ip", "-4", "-o", "addr"],
+    ["/sbin/ip", "-4", "-o", "addr"],
+    ["/usr/sbin/ip", "-4", "-o", "addr"],
+)
+
+
 def tailnet_ip():
     """This machine's Tailscale address, or None if it isn't on a tailnet."""
-    try:
-        out = subprocess.run(["ifconfig"], capture_output=True, text=True,
-                             timeout=5).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    for addr in re.findall(r"inet (\d+\.\d+\.\d+\.\d+)", out):
+    for cmd in _IP_COMMANDS:
         try:
-            if ipaddress.ip_address(addr) in _TAILNET:
-                return addr
-        except ValueError:
-            continue
+            out = subprocess.run(cmd, capture_output=True, text=True,
+                                 timeout=5).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            continue  # tool absent on this OS; try the next one
+        for addr in re.findall(r"inet (\d+\.\d+\.\d+\.\d+)", out):
+            try:
+                if ipaddress.ip_address(addr) in _TAILNET:
+                    return addr
+            except ValueError:
+                continue
     return None
 
 
