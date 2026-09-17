@@ -212,6 +212,44 @@ CloudKit** is a possible future async bus if cross-device state sync is wanted.
   the only safe reply over a channel with no other feedback.
 
 ## Open decisions
+
+### SMS ingress vs. invariant 4 — decide before writing the gateway
+The lifecycle diagram above has the gateway POSTing a webhook to the kernel. The
+edge/node split makes that concrete and surfaces a conflict: the edge is the
+natural webhook target, being the always-on half, but it binds tailnet-only and
+invariant 4 is that nothing of Coo's faces the public internet. A paid SMS number
+delivers by POSTing to a public URL. Both cannot hold.
+
+Three ways out:
+
+- **A gateway with its own SIM** (an old Android running an SMS-forwarding app, or
+  a Pi with a GSM modem). It joins the tailnet and *dials out* to the edge, so
+  nothing inbound is ever exposed and invariant 4 survives untouched. Cost: a
+  second always-on device to keep powered and patched — the thing moving the edge
+  to a VPS was meant to stop needing.
+- **One public path on the edge** (Tailscale Funnel, or binding a single route on
+  the VPS's public interface). No extra hardware; the VPS already has a public IP.
+  Cost: it weakens invariant 4 from "nothing is exposed" to "one authenticated
+  path is exposed", which then has to carry its own defences — provider signature
+  verification (Twilio signs its webhooks), a sender allowlist, a rate limit, and
+  the existing body cap. It must reach a dedicated `/sms`, never `/run`.
+- **Polling instead of ingress** (an email-to-SMS bridge, or a provider API the
+  edge polls). Invariant 4 untouched, no extra hardware. Cost: latency equal to
+  the poll interval, another third party in the path, and it turns a channel —
+  which is meant to be a thin adapter — into something that owns state.
+
+Leaning toward the second, scoped tightly: the trade is one signed, rate-limited,
+single-purpose route against maintaining a second always-on box, and the VPS
+exists precisely so there is one of those rather than two. It is still a real
+weakening of the strongest invariant, which is why it is written down here to be
+decided deliberately rather than settled inside a commit.
+
+Whichever wins, two things hold. The SMS sender ID is spoofable, so identity stays
+in the message body, not the `from` field (see Kernel step 1) — the gateway
+authenticates the *channel*, never the sender. And the reply path is the egress
+trim that already exists: ~160 characters per segment.
+
+### Other
 - **iPhone-execution path**, if/when needed: the quick route (Pushcut or the native
   notification-triggered Shortcut automation in the '27 OS cycle) vs. a custom
   App Intents companion app (more work, no third party, Siri for free).
