@@ -42,6 +42,10 @@ ENV_XML=""
 add_env() { ENV_XML+="    <key>$1</key><string>$(esc "$2")</string>"$'\n'; }
 
 add_env AGENT_ROLE "$AGENT_ROLE"
+# Python block-buffers stdout when it is a file rather than a terminal, so
+# without this the log stays empty for hours and is useless at exactly the
+# moment you open it.
+add_env PYTHONUNBUFFERED "1"
 
 # --- the front door (roles: all, edge) ------------------------------------
 if [ "$AGENT_ROLE" != "mac" ]; then

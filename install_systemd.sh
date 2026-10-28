@@ -67,6 +67,9 @@ MAC_TOKEN="$MAC_TOKEN"
 AGENT_HISTORY=$STATE_DIR/history.db
 COO_MANIFEST=$STATE_DIR/manifest.json
 PYTHONDONTWRITEBYTECODE=1
+# Without this, Python block-buffers stdout and journalctl shows nothing the
+# service printed until a 8KB buffer fills.
+PYTHONUNBUFFERED=1
 ENVEOF
 $SUDO chmod 600 "$ENV_FILE"
 
