@@ -3,6 +3,20 @@
 Guidance for AI assistants (and humans) working on **Coo**. For the *why* behind
 all of this, read `DESIGN.md`.
 
+## Working rules
+1. **Answer in points.** Respond to any question in concise bullet points, not
+   prose paragraphs.
+2. **Proper structure.** Keep every file in a sensible folder/file layout; as the
+   project grows, group related modules into packages rather than piling `.py`
+   files at the repo root. Don't place files in arbitrary locations.
+3. **400-line cap.** No file exceeds 400 lines. If a file approaches the limit,
+   split it along a clean responsibility boundary before adding more.
+4. **Don't reinvent the wheel.** Before building a feature, check whether existing
+   architecture already covers it (the capability registry, `plan.py` chaining,
+   `sessions.py`, `netutil.py`, `history.py`, the edge/node split). Only if nothing
+   fits, propose it — and **get explicit confirmation before adding any new library
+   or any new feature.**
+
 ## What this is
 `Coo` runs on a Mac, takes a natural-language request, maps it to an ordered
 **plan of one or more pre-defined capabilities**, runs the AppleScript/shell for
@@ -25,6 +39,8 @@ the Mac is where things actually happen.
   steps, with a no-LLM structured-command fallback.
 - `sessions.py` — short-lived pending confirmations for sensitive plans.
 - `history.py` — SQLite record of every request, behind the dashboard.
+- `dashboard.html` — the page `edge.py` serves at `/dashboard`; it reads
+  `/api/history` and is the only front-end in the repo.
 - `spotify_sync.py` — one-off helper: OAuth (PKCE) to the Spotify Web API to
   populate `spotify_playlists.json`. Never imported by the kernel; keeps the
   network out of the request path.
@@ -33,12 +49,17 @@ the Mac is where things actually happen.
   `AGENT_ROLE` picks what it installs: `all` (default) or just the `mac` node.
 - `install_systemd.sh` — the Linux counterpart: installs the edge (`AGENT_ROLE=edge`)
   on a VPS as a systemd unit, with the tokens in a root-owned `/etc/coo/edge.env`.
+- `spotify_playlists.example.json` — the shape `spotify_sync.py` writes; the real
+  file is gitignored because it is the user's library.
 - `requirements.txt` — only `anthropic`, and only for natural-language mode.
 - `DESIGN.md` — architecture, decisions, diagrams.
 
 ## Running
 The intent step is provider-pluggable and **defaults to a local model** via any
-OpenAI-compatible server (llama.cpp at `http://localhost:8080/v1` by default).
+OpenAI-compatible server. Two different defaults are in play: `resolver.py` falls
+back to `http://localhost:8080/v1` (llama.cpp), while both installers write
+`OPENAI_BASE_URL=http://localhost:11434/v1` (Ollama), which is what the deployed
+Mac node actually talks to.
 ```bash
 export AGENT_TOKEN="a-long-random-secret"
 export AGENT_PROVIDER=openai             # default; points at llama.cpp / Ollama / etc.
@@ -123,7 +144,11 @@ the whole plan is held for one confirmation code.
 
 ## Status
 - **Built:** kernel loop + Mac executor (11 capabilities) + pluggable intent
-  provider (local llama.cpp/Qwen by default, Claude as fallback).
+  provider (a local model over Ollama by default, Claude as fallback). The node
+  runs `llama3:8b`. Measured through the deployed edge: ~1.5s warm per request,
+  against ~17.6s for `qwen3:4b`, which spends reasoning tokens before every
+  tool-pick. `resolve()` calls the model on *every* request, so a thinking model
+  is not an upgrade here — it is a 12x latency tax.
 - **Built:** iPhone Shortcut → HTTP over Tailscale (tailnet-only binding,
   `?format=text` replies, LaunchAgent autostart).
 - **Built:** confirmation flow (`sensitive` flag + `sessions.py`); request
