@@ -21,9 +21,10 @@ import json
 import os
 from http.server import ThreadingHTTPServer
 
-import netutil
-import resolver
-from capabilities import CAPABILITIES, CapabilityError, describe, execute, is_sensitive
+from common import netutil
+from node import resolver
+from node.capabilities import (CAPABILITIES, CapabilityError, describe, execute,
+                               is_sensitive)
 
 PORT = int(os.environ.get("MAC_PORT", "8766"))
 HOST = netutil.resolve_host(os.environ.get("MAC_HOST", "127.0.0.1"), "macnode")

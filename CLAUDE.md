@@ -24,33 +24,38 @@ each, and returns the results over HTTP. Most requests are a single step. The iP
 the Mac is where things actually happen.
 
 ## Repo layout
-- `kernel.py` — entry point only. `AGENT_ROLE` (all | edge | mac) picks which
-  half starts; `all` is the default and runs both on one machine.
-- `edge.py` — the always-on front door: auth, pending confirmations, history,
-  dashboard, and the degraded reply when the Mac is unreachable. Owns no
-  capabilities and no model.
-- `macnode.py` — the Mac half: `/resolve` (annotated plan) and `/execute` (one
-  step). Tailnet-only, authenticated with `MAC_TOKEN`.
-- `macclient.py` — the edge's client for the node; owns reachability state.
-- `netutil.py` — shared binding, auth, and JSON transport helpers.
-- `plan.py` — plan execution with the executor injected (local or over HTTP).
-- `capabilities.py` — the capability registry plus each injection-safe executor.
-- `resolver.py` — natural language → an ordered plan of `(capability, params)`
-  steps, with a no-LLM structured-command fallback.
-- `sessions.py` — short-lived pending confirmations for sensitive plans.
-- `history.py` — SQLite record of every request, behind the dashboard.
-- `dashboard.html` — the page `edge.py` serves at `/dashboard`; it reads
-  `/api/history` and is the only front-end in the repo.
-- `spotify_sync.py` — one-off helper: OAuth (PKCE) to the Spotify Web API to
-  populate `spotify_playlists.json`. Never imported by the kernel; keeps the
-  network out of the request path.
-- `install_launchagent.sh` — installs the LaunchAgent that keeps the kernel
-  running across reboots (needed for the iPhone/SMS channels to be reachable).
-  `AGENT_ROLE` picks what it installs: `all` (default) or just the `mac` node.
-- `install_systemd.sh` — the Linux counterpart: installs the edge (`AGENT_ROLE=edge`)
-  on a VPS as a systemd unit, with the tokens in a root-owned `/etc/coo/edge.env`.
-- `spotify_playlists.example.json` — the shape `spotify_sync.py` writes; the real
-  file is gitignored because it is the user's library.
+`kernel.py` stays at the root on purpose: both installers bake `$REPO/kernel.py`
+into the LaunchAgent plist and the systemd unit, so moving it would force a
+re-install on every deployed machine.
+
+```
+kernel.py              entry point only; AGENT_ROLE (all | edge | mac) picks a half
+common/                shared by both halves
+  netutil.py           binding, auth, and JSON transport helpers
+  plan.py              plan execution with the executor injected (local or HTTP)
+  paths.py             REPO_ROOT, for the few files that live outside the packages
+edge/                  the always-on front door — owns no capabilities, no model
+  server.py            auth, confirmations, history, dashboard, degraded reply
+  macclient.py         the edge's client for the node; owns reachability state
+  sessions.py          short-lived pending confirmations for sensitive plans
+  history.py           SQLite record of every request, behind the dashboard
+  dashboard.html       the only front-end; reads /api/history
+node/                  the Mac half — tailnet-only, authenticated with MAC_TOKEN
+  server.py            /resolve (annotated plan) and /execute (one step)
+  resolver.py          natural language -> ordered plan, with a no-LLM fallback
+  capabilities/        the registry plus each injection-safe executor
+    __init__.py        the public surface: CAPABILITIES, execute, describe, ...
+    registry.py        CAPABILITIES itself and the functions that read it
+    runner.py          _osa / _sh — the only two ways to touch the system
+    apps.py            open_app, open_url, get_directions, run_shortcut
+    media.py           music_control, spotify_control (kept separate on purpose)
+    messaging.py       send_imessage — the one sensitive executor, alone
+    system.py          clipboard, speak, system_status
+tools/
+  spotify_sync.py      one-off OAuth helper; never imported by the kernel
+```
+- `spotify_playlists.example.json` — the shape `tools/spotify_sync.py` writes; the
+  real file sits at the repo root and is gitignored (it is the user's library).
 - `requirements.txt` — only `anthropic`, and only for natural-language mode.
 - `DESIGN.md` — architecture, decisions, diagrams.
 
@@ -76,8 +81,8 @@ Claude configs and the VPS walkthrough.
 This code targets macOS (`osascript` / `shortcuts` only exist there), but the
 pure-Python paths are testable anywhere:
 ```bash
-python3 -m py_compile *.py
-python3 -c "import capabilities as c; print(c.parse_command('open_app app_name=Safari'))"
+python3 -m compileall -q .          # every package, not just the repo root
+python3 -c "import node.capabilities as c; print(c.parse_command('open_app app_name=Safari'))"
 ```
 If the configured provider is unreachable, `resolver.resolve()` falls back to the
 structured-command syntax, so the executor and registry can be exercised without a
@@ -86,7 +91,7 @@ running model.
 ## Invariants — do not break these
 1. **The LLM never writes or runs code.** It only selects capability names and
    fills parameters (now as a list of steps, capped at `resolver.MAX_STEPS`). All
-   execution flows through `capabilities.CAPABILITIES`. Never add a path that runs
+   execution flows through `node.capabilities.CAPABILITIES`. Never add a path that runs
    arbitrary model-generated osascript or shell.
 2. **Injection safety.** User/model values go to osascript as `argv` items (scripts
    use `on run argv`) or to `subprocess` as an argv list. Never string-interpolate
@@ -97,22 +102,25 @@ running model.
    Tailscale tailnet. `AGENT_HOST=tailscale` binds solely to the `100.x` address
    and fails closed if the tailnet is down — prefer it to `0.0.0.0`. Never add or
    document a public internet port-forward.
-5. **Split trust.** `edge.py` never imports `capabilities` or `resolver` — it has
+5. **Split trust.** `edge/` never imports `node.capabilities` or `node.resolver` — it has
    no capability knowledge and gates confirmations purely on the `sensitive` and
-   `describe` fields the Mac annotates. `macnode.py` never imports `history`,
+   `describe` fields the Mac annotates. `node/server.py` never imports `history`,
    `sessions`, or `plan`. Two separate tokens: `AGENT_TOKEN` (client→edge) and
    `MAC_TOKEN` (edge→node). Note the gate now lives on the edge while the node
    executes on trust, so a compromised edge can bypass confirmation — the
    control for that is a Tailscale ACL scoping the edge to the node's port.
 
 ## Adding a capability
-1. Write an executor in `capabilities.py` that takes explicit args and returns a
-   result string. Use `_osa(...)` for AppleScript (argv-passed) or `_sh(...)` for
-   shell (argv list). Raise `CapabilityError` for expected failures.
-2. Register it in `CAPABILITIES` with a clear `description` (the LLM reads this to
+1. Write an executor in the fitting module under `node/capabilities/` (`apps.py`,
+   `media.py`, `messaging.py`, `system.py` — add a module if none fits) that takes
+   explicit args and returns a result string. Use `_osa(...)` from `runner.py` for
+   AppleScript (argv-passed) or `_sh(...)` for shell (argv list). Raise
+   `CapabilityError` for expected failures.
+2. Import it in `registry.py` and register it in `CAPABILITIES` with a clear `description` (the LLM reads this to
    choose it), a `parameters` dict (mark optional params with a trailing `?`), and an
    `execute` lambda mapping the params dict to your function.
-3. It automatically becomes both an LLM tool and a structured command — no other
+3. Export it from `__init__.py` only if something outside the package needs it.
+   It automatically becomes both an LLM tool and a structured command — no other
    wiring needed.
 
 For anything already possible in the macOS Shortcuts app, prefer `run_shortcut`
@@ -132,8 +140,8 @@ missing is **skipped**, never run with a blank value. If any step is sensitive
 the whole plan is held for one confirmation code.
 
 ## Conventions
-- Standard library only in `kernel.py` and `capabilities.py`; `anthropic` is
-  confined to `resolver.py`.
+- Standard library only in `kernel.py` and `node/capabilities/`; `anthropic` is
+  confined to `node/resolver.py`.
 - Keep executors small and single-purpose; keep human-facing result strings short
   (they may be delivered over SMS one day, ~160 chars per segment).
 - Sensitive or destructive capabilities must be marked `"sensitive": True` in the

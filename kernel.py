@@ -2,8 +2,8 @@
 kernel.py — entry point. Starts whichever half (or both) this machine runs.
 
 Coo is two processes:
-  - edge.py    the always-on front door: auth, confirmations, history, dashboard
-  - macnode.py the Mac: the local model and the capability executor
+  - edge/      the always-on front door: auth, confirmations, history, dashboard
+  - node/      the Mac: the local model and the capability executor
 
 AGENT_ROLE picks what starts here:
   all   (default) both, on one machine — the edge still reaches the node over
@@ -27,22 +27,22 @@ def main():
     role = os.environ.get("AGENT_ROLE", "all").lower().strip()
 
     if role == "mac":
-        import macnode
-        return macnode.serve()
+        from node import server as node_server
+        return node_server.serve()
 
     if role == "edge":
-        import edge
-        return edge.serve()
+        from edge import server as edge_server
+        return edge_server.serve()
 
     if role != "all":
         sys.exit(f"AGENT_ROLE must be one of: all, edge, mac (got {role!r})")
 
-    import edge
-    import macnode
+    from edge import server as edge_server
+    from node import server as node_server
 
     # The node runs in a daemon thread so Ctrl-C on the edge takes both down.
-    threading.Thread(target=macnode.serve, daemon=True).start()
-    edge.serve()
+    threading.Thread(target=node_server.serve, daemon=True).start()
+    edge_server.serve()
 
 
 if __name__ == "__main__":

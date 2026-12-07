@@ -10,7 +10,7 @@ their parameters, so there's no script-injection surface.
 It runs as two halves:
 
 ```
-iPhone / curl / SMS webhook ─HTTP─▶ edge.py           ─HTTP─▶ macnode.py
+iPhone / curl / SMS webhook ─HTTP─▶ edge/      ─HTTP─▶ node/
                                     ├─ auth (AGENT_TOKEN)     ├─ auth (MAC_TOKEN)
                                     ├─ confirmations          ├─ resolve (model → plan)
                                     ├─ history + dashboard    └─ execute (osascript/shell)
@@ -24,15 +24,17 @@ request still gets an honest answer while the Mac is asleep — see
 ## Files
 - `kernel.py` — entry point. `AGENT_ROLE` (`all` | `edge` | `mac`) picks which half
   starts here; `all` is the default and runs both on one machine.
-- `edge.py` — the always-on front door: auth, confirmations, history, dashboard,
+- `edge/` — the always-on front door: auth, confirmations, history, dashboard,
   and the degraded reply when the Mac is unreachable. Owns no capabilities.
-- `macnode.py` — the Mac half: `/resolve` (a plan) and `/execute` (one step).
-- `macclient.py` — the edge's client for the node; owns reachability state.
-- `capabilities.py` — the registry: each capability + its injection-safe executor.
-- `resolver.py` — natural language → an ordered plan of (capability, params), with
-  a no-LLM structured-command fallback.
-- `plan.py`, `sessions.py`, `history.py`, `netutil.py` — plan execution, pending
-  confirmations, the request log, and shared transport helpers.
+- `node/` — the Mac half: `/resolve` (a plan) and `/execute` (one step), plus
+  the resolver and the `capabilities/` package.
+- `edge/macclient.py` — the edge's client for the node; owns reachability state.
+- `node/capabilities/` — the registry plus each injection-safe executor, split by
+  domain (apps, media, messaging, system) behind one import surface.
+- `node/resolver.py` — natural language → an ordered plan of (capability, params),
+  with a no-LLM structured-command fallback.
+- `common/` — plan execution and shared transport helpers; `edge/sessions.py` and
+  `edge/history.py` hold pending confirmations and the request log.
 - `install_launchagent.sh` / `install_systemd.sh` — keep it running, on the Mac
   and on a Linux VPS respectively.
 
@@ -90,7 +92,7 @@ Grant them under **System Settings → Privacy & Security**:
 - **Accessibility** — needed for some System Events queries.
 If a capability silently fails, an ungranted permission is almost always why.
 `send_imessage` in particular requires Automation access to Messages, and Messages
-scripting varies by macOS version — adjust the AppleScript in `capabilities.py` if
+scripting varies by macOS version — adjust the AppleScript in `node/capabilities/` if
 your version rejects it.
 
 ## Try it
@@ -123,7 +125,8 @@ curl -s localhost:8765/capabilities
 `speak`, `music_control`, `spotify_control`, `get_directions`, `system_status`,
 `run_shortcut`.
 
-Add one by writing an executor function and a registry entry in `capabilities.py`.
+Add one by writing an executor in the fitting `node/capabilities/` module and a
+registry entry in `node/capabilities/registry.py`.
 
 ### Spotify playlists
 Spotify's AppleScript dictionary can only play a **URI**, not search by name, so
@@ -143,12 +146,12 @@ matches "Workout Mix".
 `spotify_playlists.json` is git-ignored (it ends up listing your real library);
 start from the template with `cp spotify_playlists.example.json spotify_playlists.json`.
 
-**Fill the map automatically** with `spotify_sync.py`, which pulls every playlist
+**Fill the map automatically** with `tools/spotify_sync.py`, which pulls every playlist
 you own or follow from your profile via the Spotify Web API:
 
 ```bash
 export SPOTIFY_CLIENT_ID=your-client-id
-python3 spotify_sync.py
+python3 -m tools.spotify_sync
 ```
 
 One-time setup: create an app at
@@ -242,7 +245,7 @@ offline channel.
 
 ## Moving the edge to a VPS
 
-The Mac sleeps; a VPS doesn’t. Running `edge.py` on an always-on host means a
+The Mac sleeps; a VPS doesn’t. Running the edge on an always-on host means a
 request from your phone always lands somewhere that can answer it — either by
 reaching the Mac over the tailnet, or by saying plainly that the Mac is away and
 **nothing was run**. Over SMS that distinction is the whole point: you have no

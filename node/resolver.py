@@ -25,7 +25,7 @@ import re
 import urllib.error
 import urllib.request
 
-from capabilities import CAPABILITIES, choices_for, parse_command
+from node.capabilities import CAPABILITIES, choices_for, parse_command
 
 try:
     import anthropic
@@ -117,7 +117,7 @@ def _param_schema(capability, param, desc):
 
 # Owned by plan.py (the executor needs them too); re-exported so existing
 # callers of resolver.MAX_STEPS / resolver.STEP_REF_RE keep working.
-from plan import MAX_STEPS, STEP_REF_RE  # noqa: E402
+from common.plan import MAX_STEPS, STEP_REF_RE  # noqa: E402
 
 
 def _capability_branches():

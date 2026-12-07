@@ -21,7 +21,7 @@ import time
 import urllib.error
 import urllib.request
 
-import plan
+from common import plan
 
 MAC_URL = os.environ.get("MAC_URL", "http://127.0.0.1:8766").rstrip("/")
 MAC_TOKEN = os.environ.get("MAC_TOKEN", "")

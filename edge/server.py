@@ -18,11 +18,11 @@ import time
 import urllib.parse
 from http.server import ThreadingHTTPServer
 
-import history
-import macclient
-import netutil
-import plan
-import sessions
+from edge import history
+from edge import macclient
+from common import netutil
+from common import plan
+from edge import sessions
 
 PORT = int(os.environ.get("AGENT_PORT", "8765"))
 TOKEN = os.environ.get("AGENT_TOKEN")

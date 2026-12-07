@@ -70,8 +70,8 @@ Four steps in sequence:
 4. **Egress** — format the result for the channel it came in on (e.g. trim for SMS).
 
 **Split across two hosts — built.** Those steps now run as two processes.
-`edge.py` does auth and egress and owns the confirmation gate, the request
-history and the dashboard; `macnode.py` does intent and execution. They speak
+`edge/` does auth and egress and owns the confirmation gate, the request
+history and the dashboard; `node/` does intent and execution. They speak
 HTTP over the tailnet with a token of their own (`MAC_TOKEN`, distinct from the
 client-facing `AGENT_TOKEN`), so the edge can live on an always-on host while
 every capability stays on the Mac. One machine running both is the same code
@@ -187,7 +187,7 @@ CloudKit** is a possible future async bus if cross-device state sync is wanted.
 | Confirmation flow for sensitive actions | Built |
 | Multi-step plans + `{{stepN}}` chaining | Built |
 | Request history + dashboard | Built |
-| Edge/node split (`edge.py` + `macnode.py`) | Built |
+| Edge/node split (`edge/` + `node/`, shared `common/`) | Built |
 | Edge on an always-on VPS (systemd unit, Linux tailnet binding) | Built |
 | SMS gateway (offline channel) | **Next** |
 | iPhone-side execution | Later |

@@ -32,7 +32,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
-from capabilities import PLAYLISTS_PATH
+from node.capabilities import PLAYLISTS_PATH
 
 CLIENT_ID = os.environ.get("SPOTIFY_CLIENT_ID")
 REDIRECT_URI = os.environ.get("SPOTIFY_REDIRECT_URI", "http://127.0.0.1:8888/callback")
