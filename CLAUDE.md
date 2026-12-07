@@ -12,10 +12,17 @@ all of this, read `DESIGN.md`.
 3. **400-line cap.** No file exceeds 400 lines. If a file approaches the limit,
    split it along a clean responsibility boundary before adding more.
 4. **Don't reinvent the wheel.** Before building a feature, check whether existing
-   architecture already covers it (the capability registry, `plan.py` chaining,
-   `sessions.py`, `netutil.py`, `history.py`, the edge/node split). Only if nothing
-   fits, propose it — and **get explicit confirmation before adding any new library
-   or any new feature.**
+   architecture already covers it (the capability registry, `common/plan.py`
+   chaining, `edge/sessions.py`, `common/netutil.py`, `edge/history.py`, the
+   edge/node split). Only if nothing fits, propose it.
+5. **Ask before changing code.** Get explicit confirmation before editing any
+   `.py` or `.sh` file, or adding any library — **bug fixes included**, not just
+   new features. Describe the change and what it touches, then wait. This is a
+   deployed system: a Mac node and a VPS edge run this code, so an edit that
+   looks obviously correct can still take the front door down.
+   - No sign-off needed for: `.md` files, read-only investigation, running
+     diagnostics, or reporting what you found.
+   - When something is broken, say so and propose the fix. Don't apply it.
 
 ## What this is
 `Coo` runs on a Mac, takes a natural-language request, maps it to an ordered
