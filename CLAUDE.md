@@ -60,6 +60,8 @@ node/                  the Mac half — tailnet-only, authenticated with MAC_TOK
     system.py          clipboard, speak, system_status
 tools/
   spotify_sync.py      one-off OAuth helper; never imported by the kernel
+docs/                  GitHub Pages, served from this folder on `main`
+  index.html           the public project page; self-contained, no build step
 ```
 - `spotify_playlists.example.json` — the shape `tools/spotify_sync.py` writes; the
   real file sits at the repo root and is gitignored (it is the user's library).

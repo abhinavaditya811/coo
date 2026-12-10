@@ -2,6 +2,8 @@
 
 **Text your Mac home.** Say it once; Coo carries it home.
 
+**[See what it does with a sentence →](https://abhinavaditya811.github.io/coo/)**
+
 A tiny kernel that takes a natural-language request, maps it to an ordered plan of
 **pre-defined capabilities**, runs the AppleScript/shell for each, and returns the
 result over HTTP. The LLM never writes code — it only picks capabilities and fills
