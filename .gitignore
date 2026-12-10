@@ -10,6 +10,14 @@ spotify_playlists.json
 .env
 *.local
 
-# Generated Shortcut files embed AGENT_TOKEN — never commit them.
+# Generated Shortcut files embed AGENT_TOKEN — never commit them. The export is
+# a plist, so ignore the extension rather than one filename: re-exporting the
+# Shortcut under any other name would otherwise sail straight past this.
 *.shortcut
-AskMyMac.plist
+*.plist
+
+# Request history — every query ever made. It defaults to ~/.coo/, outside the
+# repo, but a redirected AGENT_HISTORY must not be able to land one in here.
+*.db
+*.sqlite
+*.sqlite3
